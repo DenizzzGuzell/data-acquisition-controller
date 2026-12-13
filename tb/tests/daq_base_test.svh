@@ -36,6 +36,7 @@ class daq_base_test extends uvm_test;
     scenario = make_scenario();
     scenario.start(env.vsqr);
     repeat (2) @(posedge cfg.bus.vif.pclk);
+    `uvm_info("DAQ_END",$sformatf("%s completed",get_type_name()),UVM_NONE)
     phase.drop_objection(this);
   endtask
 endclass

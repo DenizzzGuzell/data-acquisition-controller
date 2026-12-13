@@ -9,15 +9,21 @@ class daq_reset_seq extends daq_base_seq;
     ral.reset("HARD");
     ral.get_registers(regs);
     foreach (regs[i]) begin
-      if (regs[i] == ral.err_log || regs[i] == ral.status_reg) continue;
+      if (regs[i] == ral.err_log || regs[i] == ral.status_reg ||
+          regs[i] == ral.pop_data || regs[i] == ral.command) continue;
       regs[i].mirror(st,UVM_CHECK,UVM_FRONTDOOR,ral.apb_map,this);
       require_ok(st,regs[i].get_name());
     end
     // Explicit expectations for volatile fields excluded from do_check.
+    expect_reg(ral.cap_cfg,'hf40);
+    expect_reg(ral.cap_status,0);
+    expect_reg(ral.head_data,0);
+    expect_reg(ral.scan_count,0);
+    expect_reg(ral.drop_count,0);
     expect_reg(ral.status_reg,0);
     expect_reg(ral.err_log,0);
     foreach (ral.result_reg[i]) expect_reg(ral.result_reg[i],0);
-    expect_reg(ral.version_reg,'h10203);
+    expect_reg(ral.version_reg,'h20000);
   endtask
 endclass
 

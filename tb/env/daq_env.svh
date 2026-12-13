@@ -2,10 +2,13 @@
 // They have no dedicated driver.
 class daq_virtual_sequencer extends uvm_sequencer #(uvm_sequence_item);
   `uvm_component_utils(daq_virtual_sequencer)
+  uvm_analysis_port #(daq_preload_t) preload_ap;
   apb_sequencer bus;
   daq_reg_block ral;
   daq_config cfg;
-  function new(string name,uvm_component parent); super.new(name,parent); endfunction
+  function new(string name,uvm_component parent); super.new(name,parent);
+    preload_ap = new("preload_ap",this);
+  endfunction
 endclass
 
 class daq_env extends uvm_env;
@@ -56,7 +59,10 @@ class daq_env extends uvm_env;
       predictor.adapter = adapter;
       agent.monitor.accepted.connect(predictor.bus_in);
     end
-    if (scoreboard != null) agent.monitor.cycles.connect(scoreboard.analysis_export);
+    if (scoreboard != null) begin
+      agent.monitor.cycles.connect(scoreboard.analysis_export);
+      vsqr.preload_ap.connect(scoreboard.preload_in);
+    end
     if (cov != null) agent.monitor.ap.connect(cov.analysis_export);
   endfunction
 endclass

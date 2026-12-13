@@ -11,7 +11,7 @@ module daq_controller #(
   output logic        irq
 );
   timeunit 1ns; timeprecision 1ps;
-  localparam logic [31:0] VERSION = 32'h0001_0203;
+  localparam logic [31:0] VERSION = 32'h0002_0000;
   logic [31:0] ctrl_q, irq_en_q, err_log_q, gain_q [0:3];
   logic [31:0] scratch_mem_q [0:63];
   logic [15:0] result_q [0:3];
@@ -24,8 +24,45 @@ module daq_controller #(
   logic bad, accept, wr, rd;
   logic [3:0] new_error;
 
+  logic [31:0] cap_cfg, head, scan_count, drop_count, payload;
+  logic [3:0] level;
+  logic watermark, overrun, push, pop, flush, drop;
+  logic [15:0] clipped;
+  logic [3:0] channel_mask;
+
+  assign channel_mask = cap_cfg[11:8];
+  assign clipped = |product[19:16] ? 16'hffff : product[15:0];
+  assign watermark = level >= cap_cfg[7:4];
+  assign push = busy && ticks == 1 && cap_cfg[0] && channel_mask[channel];
+  assign pop = rd && offset == 'h58;
+  assign flush = wr && offset == 'h64 && pwdata[0];
+  // A scan tag is shared by all four channels, including the final sample.
+  assign payload = {scan_count[7:0],5'b0,|product[19:16],channel,clipped};
+
+  daq_sample_fifo u_fifo (
+    .clk(pclk), .rst_n(presetn), .flush, .push, .pop, .payload, .head, .level, .drop
+  );
+
+  always_ff @(posedge pclk or negedge presetn) begin
+    if (!presetn) begin
+      cap_cfg <= 'hf40;
+      overrun <= 0;
+      scan_count <= 0;
+      drop_count <= 0;
+    end else begin
+      if (wr && offset == 'h50) cap_cfg <= pwdata & 32'hff7;
+      if (busy && ticks == 1 && channel == 3) scan_count <= scan_count + 1'b1;
+      // A lost sample takes precedence over a simultaneous acknowledgement.
+      if (drop) begin
+        overrun <= 1;
+        if (!(&drop_count)) drop_count <= drop_count + 1'b1;
+      end else if (wr && offset == 'h54 && pwdata[5]) overrun <= 0;
+    end
+  end
+
   assign offset = paddr - BASE;
-  assign irq = (done && irq_en_q[0]) || (overflow && irq_en_q[1]);
+  assign irq = (done && irq_en_q[0]) || (overflow && irq_en_q[1]) ||
+               (watermark && cap_cfg[1]) || (overrun && cap_cfg[2]);
   assign product = sample_in[channel] * gain_q[channel][7:0];
   assign new_error = (busy && ticks == 1 && |product[19:16])
                      ? (4'b0001 << channel) : 4'b0;
@@ -61,6 +98,16 @@ module daq_controller #(
       'h08: prdata = irq_en_q;
       'h0c: begin prdata = err_log_q; bad = pwrite; end
       'h10: begin prdata = VERSION; bad = pwrite; end
+      'h50: begin
+        prdata = cap_cfg;
+        if (pwrite && (busy || pwdata[7:4] == 0 || pwdata[7:4] > 8)) bad = 1;
+      end
+      'h54: prdata = {26'b0,overrun,watermark,level};
+      'h58: begin prdata = head; bad = pwrite || level == 0; end
+      'h5c: begin prdata = head; bad = pwrite; end
+      'h60: begin prdata = scan_count; bad = pwrite; end
+      'h64: bad = !pwrite || busy;
+      'h68: begin prdata = drop_count; bad = pwrite; end
       default: begin
         if (offset >= 'h20 && offset <= 'h2c) begin
           prdata = gain_q[offset[3:2]];
@@ -121,7 +168,7 @@ module daq_controller #(
         end
       end else if (busy) begin
         if (ticks == 1) begin
-          result_q[channel] <= |product[19:16] ? 16'hffff : product[15:0];
+          result_q[channel] <= clipped;
           if (|new_error) overflow <= 1;
           if (channel == 3) begin
             busy <= 0;

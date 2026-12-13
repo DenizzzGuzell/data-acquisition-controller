@@ -16,7 +16,12 @@ class daq_negative_seq extends daq_base_seq;
     expect_reg(ral.gain[0],16);
     expect_reg(ral.ctrl,'h1001);
     wait_done();
-    expect_reg(ral.version_reg,'h10203);
+    wr(ral.ctrl,'h100);
+    wr(ral.status_reg,6);
+    wr(ral.ctrl,'h101);
+    raw(1,0,'h100,1);     // still busy on the fourth and final sampling edge
+    expect_reg(ral.status_reg,2);
+    expect_reg(ral.version_reg,'h20000);
   endtask
 endclass
 

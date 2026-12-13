@@ -47,4 +47,12 @@ The top-level watchdog catches deadlocks with no grants. The driver separately b
 
 For a new register, update the RTL decoder, add a field model and map entry, extend the independent scoreboard decoder, then add a test with a known expected value. Keep the declaration before its users in [daq_pkg.sv](../tb/daq_pkg.sv). Check rejected writes with a raw access because register access policies can mask the behavior you want to test.
 
-The reset test intentionally excludes destructive ERR_LOG and volatile STATUS from generic mirror checks. It reads these explicitly. Avoid indiscriminate bit-bash on CTRL, where toggling a bit can start the device.
+The reset test skips ERR_LOG, STATUS, POP and COMMAND during generic mirror checks. It reads ERR_LOG and STATUS explicitly and checks the empty queue via HEAD and CAP_STATUS. POP consumes data and fails on empty. COMMAND has no read path. Avoid indiscriminate bit-bash on CTRL, where toggling a bit can start the device.
+
+## Capture extensions
+
+The [capture registers](../tb/ral/daq_capture_regs.svh) reuse a field creation macro. `DAQ_FIELD(threshold,4,4,"RW",0,4,1)` creates a four-bit threshold at bit 4 with reset value four, software write access and randomization enabled. Volatile fields use explicit read comparisons. A generic RAL read of POP changes hardware state. A mirror of the last word cannot predict the next record.
+
+The independent queue stores words on absolute sample deadlines. It compares reads before applying the associated POP or clear. Only then does it enqueue a new record. This order allows a pop while full to release one slot. The ring in [RTL](../rtl/daq_sample_fifo.sv) uses separate pointers and a level count. Agreement between these two representations is checked through bus activity.
+
+The virtual sequencer also has a typed `preload_ap` analysis port. Only TC-020 uses it to announce two intended counter deposits to the reference model. The subscriber rejects preloads during a scan or with pending data. Frontdoor checks immediately validate each deposited value. All ordinary tests derive expected DUT state from pins alone.

@@ -1,106 +1,43 @@
-# Data Acquisition Controller
+# Data acquisition controller
 
-A four-channel sampling peripheral and a SystemVerilog UVM verification environment. Follow a register write from a virtual sequence to APB pins, then see how an independent checker reconstructs the hardware state one clock at a time.
+A single-clock, four-channel SystemVerilog acquisition IP and a UVM verification environment. The 2.0.0 register contract adds an eight-entry capture FIFO, channel selection, a programmable watermark, overrun handling and two diagnostic counters. Each record carries a scan tag, channel, saturation flag and 16-bit result.
 
-**Start with the arbitration experiment.** Two clients write the same gain register. With FIFO the final value should be 77. With strict priority it should be 11. The stimulus stays the same. Only the sequencer policy changes.
+**Delivery scope** · RTL, UVM, 20 planned tests, 22 requirements, 19 coverage objectives and blank review forms. Simulation results, measured coverage and release approval are left for the executing team.
 
-```bash
-make xrun TEST=daq_fifo_test   ARGS=+DAQ_TRACE
-make xrun TEST=daq_strict_test ARGS=+DAQ_TRACE
-```
+## Start here
 
-The example includes synthesizable RTL, an active/passive APB agent, a register model, a virtual sequencer, protocol assertions, functional coverage and eleven UVM scenarios.
-
-## Architecture
-
-```mermaid
-flowchart LR
-  T[Test and config tree] --> V[Virtual sequencer]
-  V --> R[Register model]
-  V --> S[APB sequencer]
-  R --> A[Adapter] --> S
-  S --> D[Driver] --> B[APB interface]
-  B <--> H[DAQ controller]
-  B --> M[Monitor]
-  M -->|Successful transfers| P[Explicit predictor]
-  P --> R
-  M -->|All transfers| C[Coverage]
-  M -->|Every clock| Q[Reference model and scoreboard]
-```
-
-The controller samples four 12-bit inputs, multiplies each by an 8-bit gain and clamps each result to 16 bits. Overflow records a channel mask. A sticky interrupt, read-clear error log and write-one-to-clear flags exercise different prediction rules. The [timing contract](docs/register_map.md) defines exactly what happens when a clear and a new event coincide.
-
-## Choose a toolchain
-
-Use GNU Make, Bash and awk from the repository root. No simulator or UVM distribution is vendored.
-
-### Cadence Xcelium
-
-Use a licensed Xcelium installation with `xrun` on PATH. The default profile selects the bundled CDNS-1.2 library and enables HDL access for backdoor tests. Set `XC_UVM` to the UVM 2020 library selector supported by your installation to use the 1800.2 callback signature instead.
-
-```bash
-make list
-make xrun
-make xrun TEST=daq_random_test SEED=83 ITERS=25 ARGS=+DAQ_TRACE
-make xrun TEST=daq_backdoor_test
-make regress-xrun
-```
-
-### Verilator
-
-For a quick start, use a current [Verilator](https://verilator.org/guide/latest/exe_verilator.html) with timing support, GNU Make and a C++ compiler. These two targets have no UVM dependency.
-
-```bash
-make lint
-make rtl-smoke
-```
-
-For the experimental UVM profile, use a recent UVM-capable Verilator, a compatible [Verilator UVM tree](https://github.com/verilator/uvm) based on IEEE 1800.2 and a supported constraint solver such as Z3 on PATH. Point UVM_HOME at the directory containing src. Avoid spaces in the library path.
-
-```bash
-export UVM_HOME=/path/to/uvm
-make verilator TEST=daq_functional_test JOBS=4
-make verilator TEST=daq_lock_test
-make regress-verilator
-```
-
-The portable build defines DAQ_PORTABLE and UVM_NO_DPI. It retains the scoreboard, explicit prediction and portable coverage counters. It excludes concurrent assertions, covergroups and the backdoor scenario from the regression. Two-state runs cannot establish X propagation behavior. Run `make clean` after replacing the UVM sources in place.
-
-### Static checks and evidence
-
-```bash
-# Use an Accellera 2020.3.1 source checkout here.
-make static UVM_HOME=/path/to/uvm-core
-```
-
-The initial source snapshot was checked with slang 12.2.0 using [Accellera UVM 2020.3.1](https://github.com/accellera-official/uvm-core/tree/2020.3.1), its portable configuration, and UVM 1.2 with DAQ_UVM12. The standalone RTL smoke harness was also elaborated. No simulator runs or coverage numbers are claimed. Xcelium and Verilator command lines still require validation on the target installations.
-
-## Test guide
-
-All UVM tests start with a physical reset, a RAL reset and reset-value checks. The table lists the additional scenario. The default test is daq_functional_test.
-
-| TEST | What to inspect |
+| Task | Entry point |
 | --- | --- |
-| daq_functional_test | Four channel results, sticky IRQ, W1C, RC and all 64 RAM words |
-| daq_reset_test | Second reset restores registers while preserving scratch memory |
-| daq_random_test | Randomized gain, divider, mode, inputs and IRQ enables |
-| daq_prediction_test | Explicit predictor observes an independent raw write |
-| daq_auto_prediction_test | The same raw write leaves auto prediction stale |
-| daq_lock_test | A child uses an ancestor's lock while an unrelated writer waits |
-| daq_fifo_test | Early low-priority writer wins the first grant |
-| daq_strict_test | Late high-priority writer wins the first grant |
-| daq_negative_test | Rejected addresses, encodings and busy-time writes |
-| daq_collision_test | W1C and RC on the exact edge of a new overflow |
-| daq_backdoor_test | HDL peek, temporary poke and restoration in Xcelium |
+| Integrate the peripheral | [Ports, block diagram and timing](docs/integration.md) · [Register map](docs/register_map.md) |
+| Review the acceptance baseline | [Requirements](docs/requirements.md) · [Test plan](docs/test_plan.md) · [Coverage plan](docs/coverage_plan.md) |
+| Trace a requirement to stimulus | [Traceability matrix](verification/traceability.csv) · [Evidence templates](verification/templates) |
+| Prepare a run | [CentOS, Windows and WSL2 runbook](docs/runbook.md) · [Linux Makefile](Makefile) · [Windows Makefile](Makefile.windows) |
+| Understand the bench | [Config tree and RAL](docs/ral_architecture.md) · [Prediction lab](docs/prediction.md) · [Lock and arbitration](docs/sequence_lock.md) · [Exercises](docs/exercises.md) |
 
-Logs are named by test and seed under `build/xrun` or `build/verilator`. A missing report summary or a nonzero UVM error/fatal count fails the target. Use `ARGS="+DAQ_TRACE +UVM_VERBOSITY=UVM_MEDIUM"` to see transfers and DONE callbacks. Use `+DAQ_NO_COV` to omit the coverage subscriber. The default seed is 17 and the random test runs 12 iterations.
+## Inspect the delivery without simulation
 
-## Reading path
+```bash
+make check-plan
+make self-test
+make list
+make xrun TEST=daq_exchange_test COV=1 DRY_RUN=1
+```
 
-1. [Register map and edge timing](docs/register_map.md) and [RTL](rtl/daq_controller.sv)
-2. [Configuration and data flow](docs/ral_architecture.md), [environment](tb/env/daq_env.svh) and [scoreboard](tb/env/daq_scoreboard.svh)
-3. [Prediction lab](docs/prediction.md), [register block](tb/ral/daq_reg_block.svh) and [adapter](tb/ral/daq_apb_adapter.svh)
-4. [Lock ownership and arbitration](docs/sequence_lock.md)
-5. [Exercises with answers](docs/exercises.md)
+On Windows use `mingw32-make -f Makefile.windows check-plan`. Both front ends use Python 3. See the [runbook](docs/runbook.md) for prerequisites, static elaboration, simulator commands, profiles and evidence locations.
 
-The [package](tb/daq_pkg.sv) gives the class compilation order. The [file list](filelist.f) contains only top-level compilation units. This is a teaching design with one synchronous bus, one clock, no partial writes and reset between transfers.
+## Follow a full-buffer exchange
+
+1. [TC-013](tb/sequences/daq_capture_seq.svh) fills the FIFO with two scans, then enables only channel 0 for recording. A third scan places its first sample on a POP completion edge.
+2. The [FIFO](rtl/daq_sample_fifo.sv) returns the old head and writes the new record into the freed slot. LEVEL stays at eight and DROP_COUNT remains zero.
+3. The [scoreboard](tb/env/daq_scoreboard.svh) models order with a queue and absolute sample deadlines. The [properties](tb/interfaces/daq_properties.sv) check the exchange and observe a full-buffer collision.
+4. The test then collides a W1C acknowledgement with a lost sample, checks five total losses and drains the exact surviving records. See REQ-016, REQ-017 and COV-011.
+
+## Source guide
+
+- [Controller](rtl/daq_controller.sv) and [sample FIFO](rtl/daq_sample_fifo.sv) form the complete design source set.
+- [Compilation order](filelist.f), [UVM package](tb/daq_pkg.sv), [top](tb/tb_top.sv) and [environment](tb/env/daq_env.svh) connect the active or passive APB agent, predictor, coverage, scoreboard and virtual sequencer.
+- [Register block](tb/ral/daq_reg_block.svh) maps 20 registers and 64 scratch words. [Capture fields](tb/ral/daq_capture_regs.svh) illustrate reusable register declarations and volatile access policies.
+- [System scenarios](tb/sequences/daq_system_seq.svh) exercise changing pins, interrupted scans, deterministic timing coverage, randomized draining and locked interrupt service.
+- [RTL smoke](sim/rtl_smoke.sv) provides a standalone pin-level check. The full profile uses Cadence Xcelium. The portable Verilator flow excludes the two HDL backdoor cases, covergroups and concurrent assertions.
+
+The original `daq_fifo_test` checks **sequencer arbitration**. Use `daq_capture_test` and `daq_exchange_test` for the **hardware sample FIFO**.

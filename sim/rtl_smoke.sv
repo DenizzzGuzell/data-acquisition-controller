@@ -49,6 +49,18 @@ module rtl_smoke;
     if (irq !== 0) $fatal(1,"IRQ stuck");
     transfer(1,508,'hface_cafe);
     transfer(0,508,'hface_cafe);
+    transfer(1,'h50,'hf47);
+    transfer(1,0,'h100);
+    transfer(1,0,'h101);
+    transfer(1,8,0);
+    transfer(0,'h54,20);
+    if (irq !== 1) $fatal(1,"Watermark IRQ missing");
+    transfer(0,'h5c,'h0100_0010);
+    transfer(0,'h58,'h0100_0010);
+    if (irq !== 0) $fatal(1,"Watermark IRQ stuck");
+    transfer(1,'h64,1);
+    transfer(0,'h58,0,1);
+    transfer(0,'h60,2);
     $display("PASS: RTL smoke");
     $finish;
   end

@@ -1,0 +1,5 @@
+# Invoke from PowerShell with mingw32-make -f Makefile.windows <target>.
+# Plan and static checks use native Windows tools. WSL2 owns Linux simulation.
+PYTHON ?= py -3
+WSL ?= 1
+include Makefile

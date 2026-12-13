@@ -30,3 +30,34 @@ class daq_backdoor_seq extends daq_base_seq;
     expect_reg(ral.gain[0],32);
   endtask
 endclass
+
+class daq_counter_boundary_seq extends daq_capture_base_seq;
+  `uvm_object_utils(daq_counter_boundary_seq)
+  function new(string name="daq_counter_boundary_seq"); super.new(name); endfunction
+  task body();
+    uvm_status_e st;
+    daq_preload_t seed_values;
+    // Skip billions of cycles. Deliver the intended stimulus independently
+    // to the reference model. Frontdoor reads verify the actual deposits.
+    seed_values = '{32'hffff_fffe,32'hffff_fffe};
+    @(negedge vif.pclk);
+    ral.scan_count.poke(st,seed_values.scans);
+    require_ok(st,"preload SCAN_COUNT");
+    ral.drop_count.poke(st,seed_values.drops);
+    require_ok(st,"preload DROP_COUNT");
+    p_sequencer.preload_ap.write(seed_values);
+    expect_reg(ral.scan_count,'hffff_fffe);
+    expect_reg(ral.drop_count,'hffff_fffe);
+    wr(ral.cap_cfg,'hf81);
+    scan();
+    expect_reg(ral.scan_count,'hffff_ffff);
+    scan();
+    expect_reg(ral.scan_count,0);
+    scan(); // four drops take a counter one below its limit to saturation
+    expect_reg(ral.drop_count,'hffff_ffff);
+    expect_reg(ral.scan_count,1);
+    expect_record(254,0,16);
+    wr(ral.command,1);
+    expect_reg(ral.drop_count,'hffff_ffff);
+  endtask
+endclass

@@ -1,0 +1,45 @@
+# Register and timing contract
+
+All addresses are byte offsets from `0x4000_0000`. Each transfer carries a full 32-bit word. The map is little-endian. The APB slave inserts exactly one wait cycle. It has no byte strobes. Reserved bits read as zero and ignore writes.
+
+| Offset | Register | Fields | Reset |
+| --- | --- | --- | --- |
+| 0x00 | CTRL | [0] ENABLE, [2:1] MODE, [15:8] SAMPLE_DIV, all RW | 0x100 |
+| 0x04 | STATUS | [0] BUSY RO, [1] DONE W1C, [2] OVERFLOW W1C | 0 |
+| 0x08 | IRQ_EN | [0] DONE_EN, [1] OVERFLOW_EN, both RW | 0 |
+| 0x0C | ERR_LOG | [7:0] ERROR_CODE RC, bits 3 through 0 identify overflowing channels | 0 |
+| 0x10 | VERSION | [23:16] MAJOR, [15:8] MINOR, [7:0] PATCH, all RO | 0x10203 |
+| 0x20 + 4i | GAIN[i] | [7:0] unsigned multiplier, RW | 16 |
+| 0x40 + 4i | RESULT[i] | [15:0] saturated sample, RO | 0 |
+| 0x100 + 4j | SCRATCH_MEM[j] | 32-bit software scratchpad, RW | Uninitialized, retained on reset |
+
+Channels use indices 0 through 3. Scratch indices run from 0 through 63. A RAL memory access takes an **element index**. For example, index 5 maps to `0x4000_0114`.
+
+## Running one scan
+
+1. While idle, write the four gains and interrupt mask. Clear any stale status flags with a write of 6 to STATUS.
+2. Program CTRL with a nonzero divisor. An accepted change of ENABLE from zero to one starts the scan. The start edge is cycle zero.
+3. Read STATUS until DONE is set and BUSY is clear. Read the results. Each channel keeps its last sample until its next sampling edge.
+4. Read ERR_LOG once to capture and clear its mask. Write a 1 to each STATUS flag to acknowledge it. STATUS and ERR_LOG are independent.
+5. Lower ENABLE before starting another scan. Leaving it high does not retrigger.
+
+| MODE | Period P in clocks for divisor D | Constrained-random profile |
+| --- | --- | --- |
+| 0 | D | 1 to 255 |
+| 1 | 2D | 64 to 255 |
+| 2 | ceil(D / 2) | 1 to 16 |
+| 3 | Rejected | Excluded |
+
+The profiles deliberately narrow the legal hardware space. All three valid modes accept D from 1 through 255. A zero gain is legal in hardware. The gain generator chooses 1 to 200.
+
+Channel i samples the live 12-bit input at edge `(i + 1) * P`. Multiply it by its unsigned gain. Products above 65535 saturate to 65535, set OVERFLOW and record the channel in ERR_LOG. The last sample sets DONE and clears BUSY. Flags remain set until acknowledged or reset.
+
+For CTRL = `0x805`, P = 4. Inputs [1, 2, 3, 4095] and gains [10, 20, 30, 40] give results [10, 40, 90, 65535] at edges 4, 8, 12 and 16. After edge 16, STATUS = 6 and ERR_LOG = 8. With both interrupts enabled, writing 2 to STATUS leaves IRQ high until software also clears OVERFLOW.
+
+## Simultaneous events
+
+Reads return pre-edge state. Bus side effects apply first, then new hardware events. A clear on the last sample edge cannot lose a newly set flag. An ERR_LOG read on an overflowing edge returns the old mask and the new channel remains pending. IRQ is the OR of the two individually enabled sticky status flags.
+
+## Rejected transfers
+
+Unmapped or unaligned addresses, writes to VERSION, ERR_LOG or RESULT, invalid CTRL encodings and writes to CTRL or GAIN while busy produce PSLVERR. There is no software side effect. A normal sample may still occur on that edge. Reads from unwritten scratch locations have unspecified data. Reset during an active transfer is outside this driver's contract.
